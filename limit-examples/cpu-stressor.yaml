@@ -14,9 +14,9 @@ spec:
     spec:
       containers:
         - name: cpu-stressor
-          image: mirror.gcr.io/narmidm/k8s-pod-cpu-stressor:v1.2.0
+          image: mirror.gcr.io/narmidm/k8s-pod-cpu-stressor:v1.3.1
           args:
-            - "-cpu=2"
+            - "-cpu=1"
             - "-forever"
           resources:
             limits:

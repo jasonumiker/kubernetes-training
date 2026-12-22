@@ -1,0 +1,43 @@
+name: Verify training
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      check-images:
+        description: Check both Linux architectures for all manifest images
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.36.1
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
+      - name: Configure Helm repositories
+        run: |
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm repo add istio https://blob.istio.io/istio-release/charts
+          helm repo add kiali https://kiali.org/helm-charts
+          helm repo add kedacore https://kedacore.github.io/charts
+          helm repo add traefik https://traefik.github.io/charts
+          helm repo add gatekeeper https://open-policy-agent.github.io/gatekeeper/charts
+          helm repo add argo https://argoproj.github.io/argo-helm
+          helm repo add argo-helm https://argoproj.github.io/argo-helm
+          helm repo update
+      - name: Check manifests, Kustomize and Helm charts
+        run: python3 tools/verify-training.py static --charts
+      - name: Check image platforms
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.check-images }}
+        run: python3 tools/verify-training.py static --images

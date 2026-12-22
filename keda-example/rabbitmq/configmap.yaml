@@ -7,8 +7,7 @@ data:
     [rabbitmq_peer_discovery_k8s, rabbitmq_management, rabbitmq_prometheus].
   rabbitmq.conf: |
     cluster_formation.peer_discovery_backend = k8s
-    cluster_formation.k8s.host = kubernetes.default.svc.cluster.local
-    cluster_formation.k8s.address_type = hostname
-    cluster_formation.k8s.service_name = rabbitmq-headless
     management.load_definitions = /etc/rabbitmq/definitions.json
-    queue_master_locator=min-masters
+    queue_leader_locator = balanced
+    # The KEDA sample client declares a transient, non-exclusive queue.
+    deprecated_features.permit.transient_nonexcl_queues = true

@@ -5,7 +5,15 @@ rules:
     cpu:
       containerQuery: |
         sum by (<<.GroupBy>>) (
-          rate(container_cpu_usage_seconds_total{pod!="",<<.LabelMatchers>>}[3m])
+          (rate(container_cpu_usage_seconds_total{pod!="",<<.LabelMatchers>>}[3m])
+            * on (namespace, pod) group_left(container)
+            (kube_pod_container_info{container!="POD"}
+              and on (namespace, pod)
+              (count by (namespace, pod) (kube_pod_container_info{container!="POD"}) == 1)))
+          or
+          (rate(container_cpu_usage_seconds_total{pod!="",<<.LabelMatchers>>}[3m])
+            unless on (namespace, pod)
+            (count by (namespace, pod) (kube_pod_container_info{container!="POD"}) == 1))
         )
       nodeQuery: |
         sum  by (<<.GroupBy>>) (
@@ -23,7 +31,15 @@ rules:
     memory:
       containerQuery: |
         sum by (<<.GroupBy>>) (
-          avg_over_time(container_memory_working_set_bytes{pod!="",<<.LabelMatchers>>}[3m])
+          (avg_over_time(container_memory_working_set_bytes{pod!="",<<.LabelMatchers>>}[3m])
+            * on (namespace, pod) group_left(container)
+            (kube_pod_container_info{container!="POD"}
+              and on (namespace, pod)
+              (count by (namespace, pod) (kube_pod_container_info{container!="POD"}) == 1)))
+          or
+          (avg_over_time(container_memory_working_set_bytes{pod!="",<<.LabelMatchers>>}[3m])
+            unless on (namespace, pod)
+            (count by (namespace, pod) (kube_pod_container_info{container!="POD"}) == 1))
         )
       nodeQuery: |
         sum by (<<.GroupBy>>) (

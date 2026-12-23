@@ -222,11 +222,21 @@ def static(args):
         print("Helm chart pins: OK")
     if args.images:
         def inspect(image):
-            data = json.loads(output("docker", "manifest", "inspect", image))
+            def manifest(*manifest_args):
+                for attempt in range(5):
+                    try:
+                        return json.loads(output("docker", "manifest", "inspect", *manifest_args))
+                    except Failure as exc:
+                        message = str(exc).lower()
+                        transient = "toomanyrequests" in message or "quota exceeded" in message or "rate limit" in message
+                        if not transient or attempt == 4:
+                            raise
+                        time.sleep((attempt + 1) * 15)
+            data = manifest(image)
             platforms = {m["platform"]["architecture"] for m in data.get("manifests", [])
                          if m.get("platform", {}).get("os") == "linux"}
             if not platforms and "manifests" not in data:
-                details = json.loads(output("docker", "manifest", "inspect", "-v", image))
+                details = manifest("-v", image)
                 if isinstance(details, dict):
                     details = [details]
                 platforms = {entry["Descriptor"]["platform"]["architecture"] for entry in details
@@ -234,7 +244,7 @@ def static(args):
             assert_that({"amd64", "arm64"} <= platforms, image + ": " + str(platforms))
             return image
         failures = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             futures = {pool.submit(inspect, image): image for image in sorted(images())}
             for future in concurrent.futures.as_completed(futures):
                 try:

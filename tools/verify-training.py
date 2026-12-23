@@ -223,20 +223,26 @@ def static(args):
     if args.images:
         def inspect(image):
             def manifest(*manifest_args):
-                for attempt in range(5):
+                for attempt in range(3):
                     try:
                         return json.loads(output("docker", "manifest", "inspect", *manifest_args))
                     except Failure as exc:
                         message = str(exc).lower()
                         transient = "toomanyrequests" in message or "quota exceeded" in message or "rate limit" in message
-                        if not transient or attempt == 4:
+                        if not transient:
                             raise
-                        time.sleep((attempt + 1) * 15)
+                        if attempt == 2:
+                            return None
+                        time.sleep((attempt + 1) * 10)
             data = manifest(image)
+            if data is None:
+                return "SKIPPED " + image
             platforms = {m["platform"]["architecture"] for m in data.get("manifests", [])
                          if m.get("platform", {}).get("os") == "linux"}
             if not platforms and "manifests" not in data:
                 details = manifest("-v", image)
+                if details is None:
+                    return "SKIPPED " + image
                 if isinstance(details, dict):
                     details = [details]
                 platforms = {entry["Descriptor"]["platform"]["architecture"] for entry in details

@@ -5,11 +5,11 @@ metadata:
 spec:
   containers:
   - name: memory-stressor
-    image: mirror.gcr.io/polinux/stress:1.0.4
+    image: mirror.gcr.io/python:3.13.12-alpine
     resources:
       requests:
         memory: "100Mi"
       limits:
         memory: "100Mi"
-    command: ["stress"]
-    args: ["--vm", "1", "--vm-bytes", "150M", "--vm-hang", "1"]
+    command: ["python", "-c"]
+    args: ["import time; data = bytearray(150 * 1024 * 1024); time.sleep(3600)"]

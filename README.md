@@ -28,7 +28,7 @@ This set of general Kubernetes training materials was designed to run on the Kub
   - [Jobs and CronJobs](#jobs-and-cronjobs)
   - [Kubernetes Namespaces and API Authorization (via Roles/ClusterRoles)](#kubernetes-namespaces-and-api-authorization-via-rolesclusterroles)
   - [Ingress](#ingress)
-    - [What is 'wrong' with Ingress for it to need to be eventually replaced (by Gateway)?](#what-is-wrong-with-ingress-for-it-to-need-to-be-eventually-replaced-by-gateway)
+    - [What is 'wrong' with Ingress, and why use Gateway API?](#what-is-wrong-with-ingress-and-why-use-gateway-api)
   - [Gateway](#gateway)
   - [Istio](#istio)
     - [(Optional) Istio's Gateway and VirtualService APIs (an alternative that predates the Kubernetes Gateway API)](#optional-istios-gateway-and-virtualservice-apis-an-alternative-that-predates-the-kubernetes-gateway-api)
@@ -44,18 +44,19 @@ This set of general Kubernetes training materials was designed to run on the Kub
   - [Kubernetes Pod Security / Multi-tenancy Considerations](#kubernetes-pod-security--multi-tenancy-considerations)
     - [Why is this a concern?](#why-is-this-a-concern)
     - [How to strengthen pod-level security?](#how-to-strengthen-pod-level-security)
+  - [Testing updates](#testing-updates)
   - [Other topics that we didn't cover because Docker Desktop's K8s is not suitable for exploring them](#other-topics-that-we-didnt-cover-because-docker-desktops-k8s-is-not-suitable-for-exploring-them)
 
 ## Prerequisites
 
 1. Download and Install [Docker Desktop](https://www.docker.com/products/docker-desktop/)
 1. On Windows, install [Ubuntu on Windows Subsystem for Linux (WSL) v2](https://documentation.ubuntu.com/wsl/en/latest/guides/install-ubuntu-wsl2/)
-    1. You also will need to ensure your Ubuntu user in in the docker group by running `sudo usermod -aG docker $USER` and `newgrp docker`
+    1. If your Docker Desktop setup requires it, add your Ubuntu user to the docker group with `sudo usermod -aG docker $USER` and `newgrp docker`.
 1. Open Settings (the gear icon in the upper right) and then enable Kubernetes choosing the Kubeadm cluster type which is required for some of our examples like the API Authorization one ![](images/enable_kubernetes.png) 
     1. Note that if you ever 'mess up' this cluster you can just click that red Reset Kubernetes Cluster and it'll quickly go back to default settings - it's your 'get out of jail free card'!
 1. On Windows, while still in Settings, go to Resources then WSL Integration and make sure it is turned on for Ubuntu
 1. Install Homebrew (on either Mac or Ubuntu WSL2 - if you do not have it installed already) - `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-    1. Note that there is a `Next steps:` section at the end of that install script - make sure you do those to or it won't be in your path etc.
+    1. Note that there is a `Next steps:` section at the end of that install script - make sure you do those or it won't be in your path etc.
 1. Install Helm via Homebrew with a `brew install helm`
 1. Install Kustomize via Homebrew with a `brew install kustomize`
 1. Install [k9s](https://k9scli.io/) via Homebrew with a `brew install k9s`
@@ -66,21 +67,19 @@ This set of general Kubernetes training materials was designed to run on the Kub
     1. On WSL2 Ubuntu on Windows it should be already there by default
 1. Run `git clone https://github.com/jasonumiker/kubernetes-training.git`
 1. Make sure your kubeconfig is pointed at docker-desktop:
-    1. Run `echo $KUBECONFIG` - you should see `~/.kube/config`
-    1. If you don't then run `export KUBECONFIG=~/.kube/config` which will point you there for the remainder of this Terminal session
+    1. An unset `KUBECONFIG` is normal: kubectl uses `~/.kube/config` by default. If `echo $KUBECONFIG` shows a different path, run `export KUBECONFIG=~/.kube/config` to point this Terminal session at the default file.
     1. Then run `kubectl config get-contexts` and you should see
 
     ```
     CURRENT   NAME             CLUSTER          AUTHINFO         NAMESPACE
-    *         docker-desktop   docker-desktop   docker-desktop   
-
+    *         docker-desktop   docker-desktop   docker-desktop
     ```
 
-    1. And/or run `kubectl get nodes` and you should see
+    1. If it exists but isn't selected, run `kubectl config use-context docker-desktop`. Then run `kubectl get nodes` and you should see something like:
 
     ```
     NAME             STATUS   ROLES           AGE   VERSION
-    docker-desktop   Ready    control-plane   10s   v1.30.2
+    docker-desktop   Ready    control-plane   90m   v1.36.1
     ```
 
     1. If you don't see this then I'd suggest these troubleshooting steps:
@@ -101,7 +100,7 @@ In this section you'll learn about:
 
 ### A Pod
 
-Have a look at the PodSpec at [probetest-testapp/probe-test-app-pod.yaml](probe-test-app/probe-test-app-pod.yaml). You'll see the following:
+Have a look at the PodSpec at [probe-test-app/probe-test-app-pod.yaml](probe-test-app/probe-test-app-pod.yaml). You'll see the following:
 
 ```
 apiVersion: v1 #Everything in K8s has to set an explicit apiVersion
@@ -236,7 +235,7 @@ To see the readinessProbe in action click the **Toggle Readiness** button. If yo
 Unlike the livenessProbe this won't automatically heal - you can heal it by connecting directly to the Pod and clicking the Toggle button again. As we saw you can do that by running:
 
 - `kubectl get pods` - note which of the two has a 0/1 for READY
-- `kubectl port-forward pod/probe-test-app(-2) 8001:8080` - Point the port-forward at the not ready Pod Name so that you can go to port 8081 on your laptop to reach it directly (bypassing the Service that won't send you there any longer)
+- `kubectl port-forward pod/probe-test-app-2 8001:8080` - use the not-ready Pod name (`probe-test-app` or `probe-test-app-2`) so that you can go to port 8001 on your laptop to reach it directly (bypassing the Service that won't send you there any longer)
 - Click the **Toggle Readiness** button again to 'heal' the service.
 - Press ctrl-c to exit the port-forward
 - Refresh <http://localhost:8000> and see the traffic start to load balance between the two again
@@ -306,7 +305,7 @@ If you look at the Deployment YAML spec at [probe-test-app/probe-test-app-deploy
 
 Run `kubectl apply -f probe-test-app-deployment.yaml` to see this in action.
 
-If you run `kubectl get pods` you get the first clue there is a difference - it is't just the random 5 characters appended on the name but another random 9 appended before that one. That is because the Deployment manages ReplicaSets with a random name which manages Pods with a random name. If you run `kubectl get replicasets` you'll see that the 9 digits is indeed the one it appended on the ReplicaSet it created.
+If you run `kubectl get pods` you get the first clue there is a difference - it isn't just the random 5 characters appended on the name but another random suffix appended before that one. The Deployment manages a ReplicaSet with a generated name, which in turn manages Pods with generated names. `kubectl get replicasets` shows the ReplicaSet name; the suffixes are generated and their exact lengths may vary.
 
 Now let's say we wanted to upgrade our app to v2 and see what happens. To do so we'd run:
 
@@ -332,18 +331,18 @@ To see this in action:
 - Run `kubectl label pod [copied pod name] app.kubernetes.io/name-` as if you put a minus sign after the label it in a `kubectl label` command it removes it
 - Run `kubectl get pods` and note that the ReplicaSet launched another one because it doesn't include the one that we re-labeled in its list anymore.
   - Since this is the same label we used for the Service it also would have stopped getting traffic from that at the same time too...
-- Run `kubectl describe replicaset probe-test-app` and see the details of its action from its perspective there too
+- Run `kubectl describe replicaset -l app.kubernetes.io/name=probe-test-app` and see the details of its action from its perspective there too (the ReplicaSet name is generated by the Deployment).
 
 ### Sidecar and Init containers within a Pod
 
-A Pod is made up of one or more containers. The containers section is a sequence/array and you can just specify more of them. When you specify more than one container in the Pod, the additional ones are called [Sidecar Containers](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/).
+A Pod is made up of one or more containers. The containers section is a sequence/array and you can just specify more of them. An additional container that supports the main application is often called a sidecar. Kubernetes also has a [native Sidecar Container](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) feature (stable since Kubernetes v1.33): declare it under `initContainers` with `restartPolicy: Always` to start it before the regular containers and keep it running. The simple logging example below uses a regular container as a sidecar instead; Istio later uses a native sidecar.
 
 These containers are:
 
 - Scheduled together on the same Node
   - So, they always scale in/out together in ReplicaSets etc.
 - Put in the same Linux Namespace / Security Boundary so that:
-  - They be configured to see each other's processes - see [here](https://kubernetes.io/docs/tasks/configure-pod-container/share-process-namespace/)
+  - They can be configured to see each other's processes - see [here](https://kubernetes.io/docs/tasks/configure-pod-container/share-process-namespace/)
   - They share the same network interface and IP address
     - This means they can run their services on different ports on their shared network interface/IP and reach each other on localhost on their respective ports
   - They share the same storage Namespace and can share [emptyDir Volumes](https://kubernetes.io/docs/concepts/storage/volumes/#emptydir) between each other (these exist just to have an ephemeral Volume to share some data between containers in the same Pod)
@@ -360,7 +359,7 @@ To see this in action:
 - `cd ../sidecar-and-init-containers`
 - `kubectl apply -f sidecar.yaml`
 - `kubectl exec pod-with-sidecar -c sidecar-container -it -- bash` - connect to the sidecar container within the Pod
-- `apt-get update && apt-get install curl` - install curl within that sidecar
+- `apt-get update && apt-get install -y curl` - install curl within that sidecar
 - `curl 'http://localhost:80/app.txt'` - access the log file via the sidecar's nginx service
 - `exit` to exit out of our interactive kubectl exec session
 
@@ -396,7 +395,7 @@ Then see this in action by:
 - `kubectl apply -f pvc.yaml`
 - `kubectl get pvc` - note it is there as Pending because no Pod has used it yet
 - `kubectl apply -f pod.yaml`
-- `kubectl get pvc` - see now that it is Bound and there a VOLUME listed
+- `kubectl get pvc` - see now that it is Bound and there is a VOLUME listed
 - `kubectl get pv` - here you'll see the PersistentVolume that was created by fulfilling the claim
 - `kubectl apply -f service.yaml` - create a service to expose this nginx
 - <http://localhost:8001> - we mounted an empty volume at the nginx path so you see an access denied because there is no index.html etc.
@@ -426,7 +425,7 @@ These do a few things:
 There is a good example of a StatefulSet in the RabbitMQ that we'll also need for the KEDA example below. Let's deploy that now just to have a look at how the StatefulSet and PVs work before we get to KEDA:
 
 - `cd ../keda-example/rabbitmq`
-- `kubectl apply -k .` - This deploys everything in the kustomization.yaml file in the order it is listed there (due to the -k) - we'll cover more about Kustomize in a later section
+- `kubectl apply -k .` - This deploys everything in the kustomization.yaml file; Kustomize renders the resources and kubectl applies them. We'll cover more about Kustomize in a later section.
 - `kubectl describe statefulset rabbitmq` to see more about our new StatefulSet
 - `kubectl get pods` - you'll see a rabbitmq-0 - unlike ReplicaSets which appends some random characters to the end of the Pod name
 - `kubectl get pvc` and `kubectl get pv` - you'll see that it got its own PersistentVolume via its own PersistentVolumeClaim
@@ -443,23 +442,31 @@ A ConfigMap is not for secrets - just configuration files that you want mounted 
 The RabbitMQ that we just deployed above uses both of these so lets have a look at them:
 
 - [keda-example/rabbitmq/configmap.yaml](keda-example/rabbitmq/configmap.yaml)
-  - The two keys in this are mounted into two different files within the container at runtime:
+  - The two keys in this are mounted into two different files within the container at runtime. The [StatefulSet](keda-example/rabbitmq/statefulset.yaml) combines this ConfigMap and the definitions Secret in a `projected` volume:
 
     ```
     volumes:
     - name: rabbitmq-config
-      configMap:
-        name: rabbitmq-config
-        optional: false
-        items:
-        - key: enabled_plugins
-          path: "enabled_plugins"
-        - key: rabbitmq.conf
-          path: "rabbitmq.conf"
+      projected:
+        sources:
+        - configMap:
+            name: rabbitmq-config
+            optional: false
+            items:
+            - key: enabled_plugins
+              path: "enabled_plugins"
+            - key: rabbitmq.conf
+              path: "rabbitmq.conf"
+        - secret:
+            name: rabbitmq-definitions
+            optional: false
+            items:
+            - key: definitions.json
+              path: "definitions.json"
     ```
 
 - [keda-example/rabbitmq/secrets.yaml](keda-example/rabbitmq/secrets.yaml)
-  - One of these is mounted into an environment variables at runtime the other mounted as a file on the filesystem:
+  - One of these is exposed as an environment variable at runtime; the other is mounted as a file on the filesystem:
 
     ```
     apiVersion: v1
@@ -502,7 +509,7 @@ The RabbitMQ that we just deployed above uses both of these so lets have a look 
         }
     ```
 
-Kubernetes secrets are base64 encoded. They are in clear text in this YAML file because we specified `stringData` - asking Kubernetes to base64 encode it on the way in for us. That means we'll need to base64 decode it if we want to look at it from the API later. Though, when mounting it in your container at runtime, K8s'll decode it for you too. To see this run:
+Kubernetes Secrets are base64 encoded in the API. They are in clear text in this YAML file because we specified `stringData` - asking Kubernetes to base64 encode it on the way in for us. That means we'll need to base64 decode it if we want to look at it from the API later. When mounting it in your container at runtime, Kubernetes decodes it for you too. Base64 is not encryption; use appropriate access controls and encryption at rest for real secrets. To see this run:
 
 `kubectl get secret rabbitmq-definitions -o jsonpath='{.data.definitions\.json}' | base64 -d`
 
@@ -548,7 +555,7 @@ You can see the all the data sources that Prometheus is scraping for metrics (it
 - Prometheus Node Exporter which gives it host-level metrics on the Node
 - And cAdvisor which gives it container-level metrics (which it is actually scraping through the Node's Kubelet)
 
-**NOTE:** Unfortunately, for some reason the Kubernetes in Docker Desktop is missing some usual/expected labels on its cAdvisor container-level metrics - container and image being two main ones. [I believe this is because it is using an uncommon container runtime for K8s (cri-docker)](https://github.com/kubernetes/kubernetes/issues/122182) to allow it to bridge back to Docker's container runtime in Docker Desktop. That means that many of the dashboards that ship built-in with this Grafana, that expect those labels, will appear empty unless we change their queries to omit them. It *does* still have the following labels - and so will still work for our needs here - instance, namespace, node, pod and service.
+**NOTE:** The Kubernetes in Docker Desktop tested here reports a Docker runtime (`docker://29.10.2`) and leaves the `container` and `image` labels empty on its cAdvisor pod-level metrics. See [the related Kubernetes issue](https://github.com/kubernetes/kubernetes/issues/122182). Many built-in Grafana dashboards that expect these labels may appear empty unless we change their queries to omit them. It *does* still have `instance`, `namespace`, `node`, `pod` and `service` labels, which are sufficient for our examples.
 
 We've also installed the adapter to let Prometheus serve the Kubernetes Metrics API - that serves `kubectl top` as well as the Horizontal Pod Autoscaler. To see that in action run the following:
 
@@ -569,7 +576,7 @@ Run `k9s` to see that in action. Some useful k9s keyboard shortcuts are:
 
 ### The Horizontal Pod Autoscaler (HPA)
 
-You tell Kubernetes that you want to auto-scale a ReplicaSet or Deployment with a Horizontal Pod Autoscaler manifest - which includes what metrics and when/how to do that. Have a look at the example at [probetest-test-app/probe-test-app-hpa.yaml](probe-test-app/probe-test-app-hpa.yaml)]
+You tell Kubernetes that you want to auto-scale a ReplicaSet or Deployment with a Horizontal Pod Autoscaler manifest - which includes what metrics and when/how to do that. Have a look at the example at [probe-test-app/probe-test-app-hpa.yaml](probe-test-app/probe-test-app-hpa.yaml).
 
 ![](images/hpa.png)
 
@@ -640,16 +647,16 @@ It isn't just CPU Limits that can throttle your Pod(s) - the Linux cgroups as co
 Let's see this in action:
 
 - `cd ../limit-examples`
-- `kubectl apply -f cpu-stressor.yaml` - this will kick off an app that is trying to use 2 full CPUs (i.e. 2 fully utilized threads) but with a CPU limit of 1 CPU
-  - This means we should get 50ms of CPU and then get throttled for 50ms each accounting period of 100ms
+- `kubectl apply -f cpu-stressor.yaml` - this starts an app that tries to use all the CPUs it sees, but has a CPU limit of 1 CPU
+  - The stressor accepts a fraction from 0 to 1 (not a core count); `-cpu=1` requests full utilization. Kubernetes will throttle it to its limit.
 - Open Prometheus by going to <http://localhost:9090>
 - Paste in the following query `container_cpu_cfs_throttled_seconds_total` and press Execute.
-  - Go to the Graph tab - if you hover over the line you'll see it is your cpu-stressor Pod
-  - This query is showing the total amount of time the Pod has been throttled and so will only go up over time. You can choose to use rate() to work out per-second average rate (e.g. `rate(container_cpu_cfs_throttled_seconds_total[5m])` will tell you the per-second rate over the last 5 minutes)
+  - Go to the Graph tab - if you hover over the line you'll see it is your cpu-stressor Pod. To narrow it down, use `container_cpu_cfs_throttled_seconds_total{pod=~"cpu-stressor-.*"}`.
+  - This query is showing the total amount of time the Pod has been throttled and so will only go up over time. Use `rate(container_cpu_cfs_throttled_seconds_total{pod=~"cpu-stressor-.*"}[5m])` to see the per-second rate over the last 5 minutes and compare it across Pods.
 - `kubectl edit deployment cpu-stressor` and edit the CPU Limit to 2
   - This is likely with vi so you type `i` to Insert and then hit Esc and :wq to finish
   - You can't change this for a running Pod so you'll see the Deployment create a new one with the new Limit and kill the old one
-  - This should make that metric go down - but it likely won't be zero since this cpu-stressor isn't *exact* and there might be some throttling around ensuring the Reservations of other Pods are met depending on how many cores on your laptop you gave Docker Desktop etc.
+  - The rate should go down after the change; the cumulative counter starts again for the new Pod and does not go backwards. It might not be zero: the stressor still tries to use all CPUs it sees, and there may be throttling to satisfy other Pods' reservations.
 - `kubectl delete deployment cpu-stressor` - clean this up when done
 
 You can read more about this on [this great AWS Blog Post](https://aws.amazon.com/blogs/containers/using-prometheus-to-avoid-disasters-with-kubernetes-cpu-limits/).
@@ -671,13 +678,15 @@ HPA is usually sufficient if you are scaling a stateless web service in/out base
 Under the hood KEDA is actually managing HPA for you to offer even more advanced scaling - similar to the way that a Deployment manages ReplicaSets to do more advanced things around deployments.
 ![](https://opensource.microsoft.com/blog/wp-content/uploads/2020/05/KEDA-architecture.png)
 
-KEDA looks at a large number of plugins [(71 as of the time I wrote this)](https://keda.sh/docs/2.16/scalers/) for various queueing and streaming services.
+KEDA supports [many scalers](https://keda.sh/docs/2.21/scalers/) for various queueing and streaming services.
 
 The example we'll use here is one based on a RabbitMQ message queue and wanting to scale out Pods to "do the work" when there is a sudden influx of work into the queue.
 
 You should have already installed RabbitMQ above in the StatefulSet section. If not please run `kubectl apply -k keda-example/rabbitmq`
 
 **NOTE:** We deployed the RabbitMQ container a bit 'manually' here via a StatefulSet to show you how those work. You wouldn't usually do this for stateful popular databases/caches/queues etc. - instead you would use their Operator (and they will almost always have one). In the case of RabbitMQ their operator is documented [here](https://www.rabbitmq.com/kubernetes/operator/operator-overview).
+
+The KEDA sample client declares a transient, non-exclusive queue. RabbitMQ 4.4 no longer permits that by default, so the example explicitly enables this deprecated feature for compatibility; use durable queues in production.
 
 The next step is installing KEDA via its Helm Chart. To do that:
 
@@ -708,22 +717,24 @@ spec:
       metadata:
         queueName: hello
         queueLength: "5"
+      authenticationRef:
+        name: rabbitmq-consumer-trigger
 ```
 
-The settings are to scale to a minimum of 0 replicas (when there is no work in the queue) and up to a maximum of 30 replicas - optimizing for a queue length of 5 messages per replica.
+The settings are to scale to a minimum of 0 replicas (when there is no work in the queue) and up to a maximum of 30 replicas - optimizing for a queue length of 5 messages per replica. The `TriggerAuthentication` in the same file references the Secret created by [consumer.yaml](keda-example/consumer.yaml) for the RabbitMQ connection.
 
 Let's see it in action:
 
 - `kubectl apply -f consumer.yaml` - deploying our RabbitMQ consumer service. This is set to consume one message per instance, sleep for 1 second, and then acknowledge completion of the message. This is used to simulate work.
 - `kubectl apply -f keda-scaled-object.yaml` - this configures KEDA on when to scale our new consumer as described above
-  - KEDA will scale out the consumer pods until the queue is drained after about 2 minutes at the maximum of 30 concurrent Pods
+  - KEDA will scale out the consumer Pods until the queue is drained. The exact timing and peak replica count depend on the cluster; the configured maximum is 30 concurrent Pods.
 - `kubectl apply -f publisher.yaml` - run a Kubernetes Job (we'll discuss Jobs in the next section) that will publish 300 messages to the queue that the consumer is listening to.
-- `kubectl get pods` or `k9s` and you can watch the consumer pods scale out and then back in again
+- `kubectl get pods -w` or `k9s` and you can watch the consumer Pods scale out and then back in again
 - `kubectl events` and you can follow the Kubernetes events around the KEDA and the ReplicaSet and Pods that underpin it as they scaled out and back in
 
 You can also follow the progress of the consumers emptying the queue by going to <http://localhost:15672/#/queues/%2F/hello> and login with admin/admin
 
-If you want to run it again run `kubectl replace -f ./publisher.yaml --force` (the --force is required because there is an existing Job with the same name to replace).
+If you want to run it again run `kubectl replace -f ./publisher.yaml --force` (the `--force` is required because there is an existing Job with the same name to replace). The consumer Deployment remains in place at zero replicas until there is more work.
 
 ## Jobs and CronJobs
 
@@ -767,10 +778,10 @@ Let's explore how this all works:
     1. It also shows which of them are Namespaced (can be managed by Roles) vs. which can't (and are therefore cluster-wide and need a ClusterRole to manage them)
     1. And it also shows the short names for each resource type (which you can use to save typing in kubectl)
 1. `kubectl get clusterrole admin -o yaml | less` (press space to page down and q to exit) - This built-in admin role can explicitly do everything - and so you can clone it and remove those things you don't want a user to be able to do. As you can see, the minute you don't do *'s there is quite a lot of YAML here to go through!
-1. `kubectl get clusterrole admin -o yaml | wc -l` - 315 lines of it!
+1. `kubectl get clusterrole admin -o yaml | wc -l` - this printed 386 lines on Kubernetes v1.36.1; the exact count can change across versions.
 1. You can see the details about this and the other built-in Roles such as edit and view [here](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#user-facing-roles)
 1. `cd ../k8s-authz`
-1. `./setup-tokens-on-cluster.sh` to add our Jane and John users to the Docker Desktop's Kubernetes (via token authentication)
+1. `./setup-tokens-on-cluster.sh` to add our Jane and John users to Docker Desktop's Kubernetes (via static token authentication, for this disposable local demo only). It changes the control plane and can briefly interrupt API access; wait for `kubectl get --raw /readyz` to return `ok` before continuing.
 1. `./add-users-kubeconfig.sh` to add them also to our ~/.kube/config file so we can use their logins with kubectl
 1. `cat team1.yaml` - Here we're creating a new namespace, team1, and then creating the most basic and powerful Role possible that can do anything within that Namespace with *'s for apiGroups, Resources and Verbs. Then we're binding that new Role to a user named Jane.
     1. This is perhaps overly permissive as it:
@@ -803,10 +814,10 @@ So, that was a very quick overview of how to configure multi-tenancy of Kubernet
 
 The initial Kubernetes approach to Layer 7 LoadBalancing is [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/). Unlike Services, which are built-in to Kubernetes, Ingress is more a standard for plugins/controllers to provide the capability in a (somewhat) consistent way.
 
-The two approaches to these controllers are to either to run them on top of the cluster, by managing tools such as Traefik or Envoy running in Pods on the cluster, or by orchestrating a Layer-7 Load Balancer outside of the cluster such as the AWS ALB. In this example, we'll use the common and free Traefik Ingress controller - which is a combination of a traefik proxy to forward the traffic and a controller to watch for Ingress documents and convert those to the required traefik config(s) to do so both running on our cluster.
+The two approaches to these controllers are to either run them on top of the cluster, by managing tools such as Traefik or Envoy running in Pods on the cluster, or by orchestrating a Layer-7 Load Balancer outside of the cluster such as the AWS ALB. In this example, we'll use the common and free Traefik Ingress controller - which is a combination of a Traefik proxy to forward the traffic and a controller to watch for Ingress documents and convert those to the required Traefik config(s), both running on our cluster.
 
 1. `cd ../ingress`
-1. Run `./install-traefik.sh` to install the traefik Ingress Controller via its Helm Chart
+1. Run `./install-traefik.sh` to install the Traefik Ingress Controller via its Helm Chart
 
 This deployed the controller fronted by a Service type LoadBalancer on ports 80 and 443. Given the way that Docker Desktop works that means it is listening on <http://localhost> and <https://localhost> (on a self-signed certificate). If you go to these you'll see you get back a 404 page from Traefik - that is because we haven't provided it Ingress YAML documents to tell it where the traffic to it should go yet.
 
@@ -833,7 +844,7 @@ spec:
               number: 8000
 ```
 
-This will just say if you to go to the Ingress's endpoint <http://localhost> it'll forward you through to the probe-test-app service.
+This will forward requests to the Ingress endpoint <http://localhost> through to the probe-test-app service.
 
 **NOTE:** This step assumes that the probe-test-app workload is still running (since we never cleaned that up above). If it isn't (you skipped the sections above) then you can run it with the following commands:
 
@@ -908,12 +919,12 @@ spec:
 To see this:
 
 - First run `kubectl apply -f nyancat.yaml` to add a new workload
-- And then run `kubectl apply -f nyancat-ingress.yaml` to update our Ingress object to serve it under a separate /nyancat URI path via our single load application load balancer.
-- Finally check out our new service by going to <http://localhost/nyancat>
+- And then run `kubectl apply -f nyancat-ingress.yaml` to add a second Ingress object to serve it under a separate `/nyancat` URI path via our single application load balancer.
+- Finally check out our new service by going to <http://localhost/nyancat>; Traefik redirects to `/nyancat/` before stripping the prefix for the backend.
 
 Once you're done you need to clean this up or Istio won't work (as it'll want port 80 and 443 on localhost):
 
-- `kubectl delete ingress probe-test-app`
+- `kubectl delete ingress probe-test-app nyancat --ignore-not-found`
 - `helm uninstall traefik -n traefik`
 
 We can also now optionally remove probe-test-app and nyancat too:
@@ -924,17 +935,17 @@ We can also now optionally remove probe-test-app and nyancat too:
 - `kubectl delete service probe-test-app`
 - `kubectl delete service nyancat`
 
-**NOTE:** You could also have had it route to different backends/services based on different hostnames as well (pointing different A records at the same Ingress endpoint(s)). For an example of that check [this](https://kubernetes.github.io/ingress-nginx/user-guide/basic-usage/) out.
+**NOTE:** You could also route to different backends/services based on different hostnames (pointing different A records at the same Ingress endpoint(s)). See [Traefik's Ingress routing example](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/).
 
-### What is 'wrong' with Ingress for it to need to be eventually replaced (by Gateway)?
+### What is 'wrong' with Ingress, and why use Gateway API?
 
-Ingress will *eventually* go away and be replaced by Gateway - but I included it because it has been around for years and is still in use in many environments.
+Kubernetes has [frozen the Ingress API](https://kubernetes.io/docs/concepts/services-networking/ingress/) and recommends Gateway API for new work, but it has no plans to remove Ingress; it is still stable and in use in many environments.
 
-The main reason it's being replaced is that the Ingress API standard/schema didn't include enough of the common options that people need to control around a Layer 7 load balancer. The solution they all went with is to use annotations for most of this (to break out of 'the standard' and flip the missing options they need for just their ingress controller). But then every Ingress controller opted for different annotations - so you can't take an Ingress document written for one controller/cloud and use it on another without changing it quite a bit. And some opted for exposing some settings in other external CRDs like the Middleware you saw above from Traefik.
+The main reason to prefer Gateway API is that the Ingress API standard/schema didn't include enough of the common options that people need to control around a Layer 7 load balancer. The solution they all went with is to use annotations for most of this (to break out of 'the standard' and flip the missing options they need for just their ingress controller). But then every Ingress controller opted for different annotations - so you can't take an Ingress document written for one controller/cloud and use it on another without changing it quite a bit. And some opted for exposing some settings in other external CRDs like the Middleware you saw above from Traefik.
 
-For example, look at all the [annotations for AWS ALB](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/). And how much they differ from the also common [nginx ones](https://doc.traefik.io/traefik/reference/install-configuration/providers/kubernetes/kubernetes-ingress-nginx/).
+For example, look at all the [annotations for AWS ALB](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/). They differ from the [NGINX Ingress annotations](https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/).
 
-**NOTE:** The popular nginx Ingress controller has now been end-of-lifed so traefik added support for many of its annoations to ease migrations for people. They documented this migration [here](https://doc.traefik.io/traefik/migrate/nginx-to-traefik/)
+**NOTE:** The Kubernetes community's NGINX Ingress controller was retired in March 2026; it no longer receives fixes or security patches. Traefik supports many of its annotations to ease migrations. See [Traefik's compatibility provider](https://doc.traefik.io/traefik/reference/install-configuration/providers/kubernetes/kubernetes-ingress-nginx/) and [migration guide](https://doc.traefik.io/traefik/migrate/nginx-to-traefik/).
 
 The new Gateway API is informed by all these differences to ensure they are (much more) covered by the standard this time.
 
@@ -960,7 +971,7 @@ To install Istio onto our cluster `cd ../istio` and run `./install-istio.sh`.
 
 **NOTE:** Istio (or at least its Kiali UI) requires Prometheus so you'll need to still have that installed in your cluster as we did in the earlier steps. If you don't have it then you can re-install it by running `cd ../monitoring` and then `./install-prometheus.sh`.
 
-**NOTE:** If you didn't remove the nginx ingress at the end of the last section then you need to do that before loading Istio (as it wants ports 80 and 443 instead) - run `helm uninstall ingress` before proceeding.
+**NOTE:** If you didn't remove Traefik at the end of the last section, do that before loading Istio (as it wants port 80 for the examples) - run `kubectl delete ingress probe-test-app nyancat --ignore-not-found` and `helm uninstall traefik -n traefik` before proceeding. The `nyancat` Ingress may already have been removed.
 
 Now that Istio is installed we'll be working with the most common sample Istio app - bookinfo.
 ![](https://istio.io/latest/docs/examples/bookinfo/withistio.svg)
@@ -990,7 +1001,7 @@ To install the sample app run:
   - A [Gateway](https://kubernetes.io/docs/concepts/services-networking/gateway/#api-kind-gateway) which creates a LoadBalancer controlled by the Kubernetes Gateway API (Istio's controller that adheres to the standard) - in this case listening on <http://localhost> on default port 80
   - A [HTTPRoute](https://kubernetes.io/docs/concepts/services-networking/gateway/#api-kind-httproute) that specifies some specific routes/paths that should be routed through that Gateway to the productpage service on port 9080
 
-Then go to the Kiali UI at <http://localhost:20001/>. You'll need a token that you can get by running `kubectl -n istio-system create token kiali`.
+Then go to the Kiali UI at <http://localhost:20001/kiali>. You'll need a token that you can get by running `kubectl -n istio-system create token kiali`. The installer exposes Kiali at `/kiali`; the root URL redirects to `/kiali/`.
 
 You won't see anything here in the Traffic Map until you generate traffic through the system by going to <http://localhost/productpage>. Refresh it 5-10 times and you'll see that it is balancing the load across those three versions of the service (one without stars, one with black stars and the other with red stars) which changes/impacts the customer experience. If you don't see anything ensure you've picked the default namespace in the dropdown up top - and note it also defaults to only showing you the last minute so pick a longer time range if you last hit the service over a minute ago.
 ![](images/kiali.png)
@@ -1008,9 +1019,9 @@ One of the things that Istio can really help us with is traffic management. To s
   - On <http://localhost/productpage> log in as user "jason" (all lower case and it doesn't validate the password - type anything for that) and refresh the browser to see the black stars of v2!
   - Open another browser or the existing one in incognito and see that non-Jason goes back to no stars
 
-**NOTE:** You were just working with the Gateway API there (the replacement for Ingress we were talking about) - Istio is just implementing that standard - and it would work with other controllers that provide load balancers to that standard as well (such as when AWS releases theirs for the ALB).
+**NOTE:** You were just working with the Gateway API there (the recommended successor to Ingress we were talking about) - Istio is implementing that standard. The core Gateway and HTTPRoute resources are portable to other controllers, although controller-specific features can differ.
 
-We'll keep the Istio running as we'll leverage it in our Argo Rollouts example coming later on. We can remove the bookinfo sample app though by running `./bookinfo/platform/kube/cleanup.sh` and hitting enter to accept the [default] namespace.
+We'll keep Istio running as we'll leverage it in our Argo Rollouts example coming later on. We can remove the Bookinfo sample app by running `./bookinfo/platform/kube/cleanup.sh`. The script uses the `default` namespace automatically and can take about 30 seconds; it also removes Gateway API resources in that namespace.
 
 ### (Optional) Istio's Gateway and VirtualService APIs (an alternative that predates the Kubernetes Gateway API)
 
@@ -1018,11 +1029,11 @@ Since we had just been discussing the Kubernetes Gateway API vs. Ingress - and I
 
 Somewhat confusingly though, Istio also has its own Gateway API too that predated the Kubernetes one. You can tell the difference as the API will be `apiVersion: networking.istio.io/v1` instead of `gateway.networking.k8s.io/v1` we were using above. And that, in turn, goes hand-in-hand with a custom resource called a VirtualService (as opposed to the HTTPRoute of the K8s Gateway API). In the Istio documentation these days you'll see tabs for the two different options in each example.
 
-Other than having a quite different schema, the main difference between these two APIs is that when you create a Kubernetes Gateway CustomResource it will spin up Pods running the the gateway in response (similar to how the nginx Ingress controller spun up Pods running nginx in response to you creating an Ingress). Whereas the Istio Ingress requires you to have already spun that up and give it a selector for it to manage those Pods.
+Other than having a quite different schema, the main difference is that the Kubernetes `Gateway` resource tells Istio to create and configure a gateway Deployment and Service. The Istio-specific `Gateway` only configures an already-deployed gateway; its selector must match the gateway Pods. This differs from Traefik's Ingress controller, which we installed separately and which watches Ingress resources to configure its existing proxy.
 
 To see this in action:
 
-- Run `helm install istio-ingress istio/gateway --create-namespace -n istio-ingress --wait --version=1.29.1` to install some Pods running the Istio Gateway
+- Run `helm install istio-ingress istio/gateway --create-namespace -n istio-ingress --wait --version=1.32.2` to install some Pods running the Istio Gateway
 - Run `kubectl apply -k legacy-ingress-gateway` to deploy probe-test-app as well as a Gateway and VirtualService to configure it to route through to it.
 
 Go to <http://localhost> in your browser to see the Gateway and VirtualService Route through to probe-test-app
@@ -1037,7 +1048,7 @@ This is just an introduction to Istio - we could have an entire session just on 
 - [Traffic Management](https://istio.io/latest/docs/tasks/traffic-management/)
 - [Security](https://istio.io/latest/docs/tasks/security/)
 - [Policy Enforcement / Rate Limits](https://istio.io/latest/docs/tasks/policy-enforcement/)
-- [Observability](https://istio.io/latest/docs/tasks/policy-enforcement/)
+- [Observability](https://istio.io/latest/docs/tasks/observability/)
 
 ### Carefully consider whether you need a Service Mesh like Istio
 
@@ -1066,15 +1077,15 @@ It is used really in two main ways (often together):
 
 Also the kustomization.yaml file(s) that you put in each of these folders with Kustomize does another few nice things:
 
-- It lets you specify the order in which to apply the K8s manifests
-  - Whereas if you just did a `kubectl apply -f .` in a folder then it won't know that the Namespace needs to be created before the Deployment that references it - and so that deploy will fail whereas a `kubectl apply -k .` will succeed if the files are in the right order there
+- It lets you list the manifests to include in the `resources` field; Kustomize renders a single stream and orders known Kubernetes kinds (for example, Namespaces before namespaced resources) when it builds it.
+  - `kubectl apply -f .` does not interpret `kustomization.yaml`; use `kubectl apply -k .` to render and apply the resources listed there. Resources of different kinds are not simply applied in the order they appear in the file.
 - It has a few handy features/commands you can put in it to help with common transformations - you can see those [here](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/#kustomize-feature-list)
 
 We'll start with an example of bases and overlays. This is a very simple example that:
 
 - Has a base folder with:
   - A deployment and a service as well as a kustomization.yaml
-    - The kustomization.yaml forces the order of first deploying the deployment then the service (which in this case doesn't matter - but there are many cases where it would)
+    - The kustomization.yaml lists the Deployment and Service; Kustomize's default ordering puts the Service before the Deployment in the rendered output. This example doesn't depend on their creation order.
 - Has three environmental overlay folders that force a prefix on the Names of `dev-` for the dev environment, `stg-` for staging and `prod-` for the production
 
 First run `cd ../kustomize` then `kustomize build prod` - this will show you the rendered combination of the base and the prod overlay.
@@ -1085,7 +1096,7 @@ If you then run `kubectl get pods` you'll see that it appended prod- to the name
 
 Then run `kubectl apply -k dev` - this does the same thing but also reduces the Deployment to one replica (for a cheaper non-HA dev environment). You can see all you need to do is put enough of the file to for Kustomise to match on in [kustomize/dev/deployment.yaml](kustomize/dev/deployment.yaml) and then the values you want to override - then list it as a patch file in the overlay's kustomization.yaml.
 
-To see the alternative of doing an in-line JSON patch in the kustomization.yaml file (rather than getting it to merge manifests) have a look at [kustomize/stg/kustomization.yaml](kustomize/stg/kustomization.yaml). This makes the same change as we did in dev (replace the bases's replicas parameter of 2 with 1) but in a different more explicit way that Kustomize also allows.
+To see the alternative of doing an in-line JSON Patch in the kustomization.yaml file (rather than getting it to merge manifests) have a look at [kustomize/stg/kustomization.yaml](kustomize/stg/kustomization.yaml). This makes the same change as we did in dev (replace the base's replicas parameter of 2 with 1) but in a different more explicit way that Kustomize also allows. The patch operations are written as YAML. Run `kubectl apply -k stg` if you want to deploy this overlay too.
 
 You can clean this all up by running:
 
@@ -1098,7 +1109,7 @@ You can clean this all up by running:
 The big advantages (or disadvantages depending on your personal preference) of Helm vs. Kustomize is that it:
 
 - Handles deploying new versions of your container images, K8s IaC or the values you template into them in an opinionated way
-  - This includes a [three-way strategic merge] (<https://helm.sh/docs/faq/changes_since_helm2/#improved-upgrade-strategy-3-way-strategic-merge-patches>) of the YAML involved
+  - This includes a [three-way strategic merge](https://helm.sh/docs/faq/changes_since_helm2/#improved-upgrade-strategy-3-way-strategic-merge-patches) of the YAML involved
   - And optional runtime parameters to `helm upgrade` like `--atomic` and `--cleanup-on-fail` that will automatically rollback and clean up failed upgrades
 - It imposes its own versioning over the top of the whole bundle of IaC (abstracted from the app's version/tag - though you *can* just make them match if you want)
 
@@ -1108,46 +1119,46 @@ You've already deployed several Helm charts already as part of this workshop. Yo
 
 ```
 % helm ls -A
-NAME         NAMESPACE    REVISION UPDATED                               STATUS   CHART                        APP VERSION
-adapter      monitoring   1        2024-11-22 15:12:14.529373 +1100 AEDT deployed prometheus-adapter-4.11.0    v0.12.0    
-istio-base   istio-system 1        2024-11-22 15:24:06.188291 +1100 AEDT deployed base-1.24.0                  1.24.0     
-istiod       istio-system 1        2024-11-22 15:24:07.330316 +1100 AEDT deployed istiod-1.24.0                1.24.0     
-keda         keda         1        2024-11-22 15:16:31.410574 +1100 AEDT deployed keda-2.16.0                  2.16.0     
-kiali-server istio-system 1        2024-11-22 15:24:16.176899 +1100 AEDT deployed kiali-server-2.1.0           v2.1.0     
-prometheus   monitoring   1        2024-11-22 15:11:47.902443 +1100 AEDT deployed kube-prometheus-stack-65.8.1 v0.77.2   
+NAME          NAMESPACE     REVISION  UPDATED                                STATUS    CHART                         APP VERSION
+adapter       monitoring    2         2026-12-22 17:54:59.669395 +1100 AEDT  deployed  prometheus-adapter-5.5.0      v0.12.0
+istio-base    istio-system  1         2026-12-22 17:32:02.134288 +1100 AEDT  deployed  base-1.32.2                   1.32.2
+istiod        istio-system  1         2026-12-22 17:32:02.621772 +1100 AEDT  deployed  istiod-1.32.2                 1.32.2
+keda          keda          2         2026-12-22 17:19:40.290099 +1100 AEDT  deployed  keda-2.21.2                   2.21.2
+kiali-server  istio-system  1         2026-12-22 17:32:11.454339 +1100 AEDT  deployed  kiali-server-2.36.1           v2.36.1
+prometheus    monitoring    2         2026-12-22 17:34:36.334143 +1100 AEDT  deployed  kube-prometheus-stack-96.9.1  v0.96.0
 ```
 
 If we look closer at the prometheus we deployed via Helm:
 
-- That was installed with the command `helm install prometheus prometheus-community/kube-prometheus-stack --values prometheus-stack-values.yaml --version 83.3.0 -n monitoring`
+- That was installed with the command `helm upgrade --install prometheus prometheus-community/kube-prometheus-stack --values prometheus-stack-values.yaml --version 96.9.1 -n monitoring` (the script creates the namespace first).
   - That comes from this GitHub repository - <https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack>
     - You can see how values are templated in to the manifests with Helm within that repository in examples like [this](https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/templates/prometheus/prometheus.yaml)
-  - We asked for the specific version of the chart 83.3.0 - the best practice is to pin a specific version so you can count on the values.yaml parameters being the same - and can explicitly update to what new version you want in the future too
-  - If you look at [monitoring/prometheus-stack-default-values.yaml](monitoring/prometheus-stack-default-values.yaml) these are all the possible parameters and their default values for the Helm chart
+  - We asked for the specific version of the chart 96.9.1 - the best practice is to pin a specific version so you can count on the values.yaml parameters being the same - and can explicitly update to what new version you want in the future too
+  - Run `helm show values prometheus-community/kube-prometheus-stack --version 96.9.1` to see all the possible parameters and their default values for the Helm chart
   - We chose to override some of those for our needs in [monitoring/prometheus-stack-values.yaml](monitoring/prometheus-stack-values.yaml) - which we specified in the `helm install` command
 
-To update to the latest (at the time of writing) version of the chart - 83.4.0 - we can run this command:
-`helm upgrade prometheus prometheus-community/kube-prometheus-stack --version 83.4.0 -n monitoring`
+To practice upgrading, we can use the same chart version we just installed and change a setting, shortening Prometheus's metrics retention from 10 days to 7 days:
+`helm upgrade prometheus prometheus-community/kube-prometheus-stack --version 96.9.1 -n monitoring --reuse-values --set prometheus.prometheusSpec.retention=7d`
 
-That should be successful.
+That should be successful and create a new Helm revision. To upgrade to a newer chart version later, use its version number in the same command; if the chart is already at that version and no values change, Helm has nothing new to deploy.
 
-This time we didn't need to specify the values because it'll keep the same ones from before. To see that you can run `helm get values prometheus -n monitoring` to see it still knows the ones we specified when we first installed it from [monitoring/prometheus-stack-values](monitoring/prometheus-stack-values.yaml).
+This time we didn't need to specify the values file because `--reuse-values` tells Helm to keep the previous values and merge in the individual change from `--set`. To see that you can run `helm get values prometheus -n monitoring` to see it still knows the ones we specified when we first installed it from [monitoring/prometheus-stack-values.yaml](monitoring/prometheus-stack-values.yaml).
 
 Note that you should check for changes to the required values and any other upgrade instructions/warnings before proceeding. In the case of this chart, the instructions to go from any one version to the next is available [here](https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/UPGRADE.md).
 
 ### What is a Custom Resource Definition (CRD)?
 
-It may not have been clear why we needed to update those Custom Resource Definitions (CRDs) before we could upgrade the chart? What is a CRD anyway?
+What is a Custom Resource Definition (CRD), and why might a chart upgrade need to update one?
 
 This Helm chart actually installs an operator that installs/runs the Prometheus on our cluster. So, it is a two-step process:
 
 1. Helm installs the Operator
 1. Then the Operator installs Prometheus and all its associated other components (e.g. Grafana)
-1. And the Helm chart also created the requried YAML documents for the operator to know that it then had to install the prometheus once it was online
+1. And the Helm chart also created the required YAML documents for the operator to know that it then had to install Prometheus once it was online
 
 A CRD is a way to extend Kubernetes to be able to give it more YAML documents to represent other things than what is built-in to Kubernetes. This chart/operator installs several but lets look at one key one (Prometheuses) - `kubectl get prometheuses -n monitoring -o yaml`.
 
-This operator is waiting for you to create/update/delete YAML documents of `kind: Prometheus` document (as defined in the CRD) - and, in response, it will install/update/delete prometheus server(s) on the cluster.
+This operator is waiting for you to create/update/delete YAML documents of `kind: Prometheus` (as defined in the CRD) - and, in response, it will install/update/delete Prometheus servers on the cluster. The upgrade we just performed changed a value, not the chart version, so it did not require a separate CRD update. For future chart upgrades, follow the chart's upgrade notes; this training chart enables its CRD upgrade job in [monitoring/prometheus-stack-values.yaml](monitoring/prometheus-stack-values.yaml).
 
 We'll look more at what an operator is in the next section.
 
@@ -1157,7 +1168,7 @@ Kubernetes controllers are control loops that track your resource clusters and a
 
 As we discussed in the [last section](#what-is-a-custom-resource-definition-crd) a custom resource definition, or CRD, extends Kubernetes to let you define resources beyond the built-in Pods and Deployments to things like Prometheuses. And then you couple that with a controller that knows how to create, update and delete Prometheus servers in response to what you define in those custom resource documents of `kind: Prometheus` once you've defined them and their schema to the system with a CRD.
 
-Another example, beyond simply the setup of the initial Postgres server Pod, that the Prometheus operator did for us is when we needed to add some jobs for the Prometheus to scrape the /metrics endpoints of our Istio sidecars (for Kiali to work) after we installed Istio. This was done by the [istio/prom-metrics.yaml](istio/prom-metrics.yaml) file we applied. In there you'll see ServiceMonitors - which was another custom resource that is defined by the operator to manage these metrics scraping jobs. We created these ServiceMonitor resources with `kubectl apply` of this file - and as soon as we did that the Prometheus operator re-configured the Prometheus server to add these jobs. We could change these or delete them and it would change or delete just that one job individually - without us needing to wade through any Prometheus configuration files ourselves.
+Another example, beyond simply the setup of the initial Prometheus server Pod, that the Prometheus operator did for us is when we needed to add some jobs for Prometheus to scrape the `/metrics` endpoints of our Istio sidecars (for Kiali to work) after we installed Istio. This was done by the [istio/prom-metrics.yaml](istio/prom-metrics.yaml) file we applied. In there you'll see ServiceMonitors - another custom resource defined by the operator to manage these metrics scraping jobs. We created these ServiceMonitor resources with `kubectl apply` of this file - and as soon as we did that the Prometheus operator reconfigured the Prometheus server to add these jobs. We could change or delete them and it would change or delete just that one job individually - without us needing to wade through any Prometheus configuration files ourselves.
 
 So, the power of Operators and their Custom Resources is we can manage everything - even the Jobs of a Prometheus to scrape metrics endpoints - in this same declarative YAML format in Kubernetes as we do for its built-in resources.
 
@@ -1176,21 +1187,21 @@ There is a public library these OPA Gatekeeper ConstraintTemplates/Constraints a
 To see this in action:
 
 - `helm repo add gatekeeper https://open-policy-agent.github.io/gatekeeper/charts`
-- `helm install gatekeeper/gatekeeper --name-template=gatekeeper --namespace gatekeeper-system --create-namespace --version 3.22.0`
+- `helm install gatekeeper/gatekeeper --name-template=gatekeeper --namespace gatekeeper-system --create-namespace --version 3.24.0`
 - `cd ../opa-gatekeeper`
 - `kubectl apply -f k8srequiredlabels-constraint-template.yaml` - this applies the ConstraintTemplate to let us require that any Pods must have certain labels
 - `kubectl apply -f pods-in-default-must-have-owner.yaml` - this constraint specifies the required labels and where they are required (in this case the owner label needs to be there on any Pods in the default Namespace)
 - `kubectl apply -f ../probe-test-app/probe-test-app-pod.yaml`
-  - And you'll see:
+  - It can take a little time for Gatekeeper to register the new constraint; retry if the first request is accepted. Once it is active, you'll see an error like:
 
     ```
     Error from server (Forbidden): error when creating "../probe-test-app/probe-test-app-pod.yaml": admission webhook "validation.gatekeeper.sh" denied the request: [pods-in-default-must-have-owner] missing required label, requires all of: owner
     [pods-in-default-must-have-owner] regex mismatch
     ```
 
-To satisfy the request we not only need an owner label but there was some regex to make sure the values are in the right format of [name].agilebank.demo. We've prepared an example pod with that label that will work and you can see it work with `kubectl apply -f probe-test-app-pod.yaml`
+To satisfy the request we not only need an owner label but there was some regex to make sure the values are in the right format of `[name].agilebank.demo`. We've prepared an example pod with that label that will work and you can see it work with `kubectl apply -f probe-test-app-pod.yaml`.
 
-Before proceeding lets remove the Constraint (we can leave the ConstraintTemplate unapplied as that won't hurt anything) - `kubectl delete constraint pods-in-default-must-have-owner`. You can delete the pod that we spun up successfully too with `kubectl delete pod probe-test-app`.
+Before proceeding let's remove the Constraint (we can leave the ConstraintTemplate installed as that won't hurt anything) - `kubectl delete constraint pods-in-default-must-have-owner`. You can delete the pod that we spun up successfully too with `kubectl delete pod probe-test-app`.
 
 **NOTE:** You need to be careful with Pod Constraints because people usually don't launch them directly - they do it via ReplicaSets/Deployments/StatefulSets etc. And so they won't hit the Constraint when you do the `kubectl apply` like you did here - but instead it'll take their Deployment and then that will tell a ReplicaSet to do it and then the ReplicaSet will fail to be able to launch the Pods in the end. If you are going to do constraints on Pods then you should have some form of testing/linting in the pipeline etc. to catch things before they are deployed as well - and treat Gatekeeper as a fail-safe last-resort control used in tandem.
 
@@ -1207,7 +1218,7 @@ The way that this works is that Argo has extended your kubernetes with the custo
 To install and log into Argo CD:
 
 - `helm repo add argo-helm https://argoproj.github.io/argo-helm`
-- `helm install argo-cd argo-helm/argo-cd --namespace argocd --create-namespace --version 9.5.0`
+- `helm install argo-cd argo-helm/argo-cd --namespace argocd --create-namespace --version 10.20.12`
 - `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d` - retrieve the password for the Argo UI
 - `kubectl port-forward service/argo-cd-argocd-server -n argocd 8081:443`
 - Go to <https://localhost:8081>, accept the self-signed cert, and log in with the username admin and the password you retrieved from the secret
@@ -1218,7 +1229,7 @@ To deploy two applications via Argo CD:
 - `kubectl apply -f probe-test-app.yaml -n argocd` - this is re-deploying our probe-test-app - this time using the kustomization.yaml which will deploy the deployment, service and hpa
 - `kubectl apply -f argo-rollouts-app.yaml -n argocd` - this is deploying the Helm chart for Argo Rollouts - which we'll be looking at in the next section
 
-**NOTE:** There will be a delay of 3 minutes by default here for the automatic sync of these apps - since this is argo polling the git repo. You can eliminate the delay if you set up a webhook where your git repo will trigger the sync on merge. You can read more about that [here](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/).
+**NOTE:** Argo CD polls the Git repo by default; allow up to around 3 minutes for it to notice new changes. The Application manifests point at GitHub, not your local checkout. You can eliminate the polling delay by setting up a webhook where your Git repo will trigger the sync on merge. You can read more about that [here](https://argo-cd.readthedocs.io/en/stable/operator-manual/webhook/).
 
 This is the list of Applications Argo CD knows about:
 ![](images/argocd.png)
@@ -1228,9 +1239,17 @@ And here is the details if you click into one - it'll show you all the resources
 
 Argo CD will restore things to the way that they were in git if they deviate. This includes 'pruning' which we've enabled - if we remove them from git it'll remove them from the cluster. We've told it explicitly one exception to that in the [probe-test-app.yaml](argocd/probe-test-app.yaml) - to ignore the replica count on the Deployment - since the Horizontal Pod Autoscaler will be changing that (and we don't want them to fight each other).
 
-To see this in action, run `kubectl delete deployment probe-test-app` and then `kubectl get pods` - and you'll see Argo CD noticed it wasn't there and put it back right away.
+To see this in action, run `kubectl delete deployment probe-test-app` and then `kubectl get pods -w` - Argo CD will notice it is missing and recreate it (allow for polling; press ctrl-c to stop watching).
 
-You can now remove the probe-test-app and see that Argo CD does prune it away as well with a `kubectl delete application probe-test-app -n argocd`
+You can now remove probe-test-app and its managed resources with a cascading Application deletion. The manifest does not declare a finalizer, so a plain `kubectl delete application` would leave the Deployment, Service and HPA behind. To see pruning, run:
+
+```bash
+kubectl patch application probe-test-app -n argocd --type=merge -p '{"metadata":{"finalizers":["resources-finalizer.argocd.argoproj.io"]}}'
+kubectl delete application probe-test-app -n argocd
+kubectl get deployment,service,hpa probe-test-app
+```
+
+The last command should eventually report `NotFound`. The `prune: true` setting in the Application also removes managed resources when they are removed from Git and Argo CD syncs; it is separate from deleting the Application itself.
 
 ## Progressive Delivery with Argo Rollouts
 
@@ -1246,12 +1265,15 @@ Let's start with the manual promotion flow:
 
 - `cd ../argo-rollouts`
 - `kubectl apply -f bluegreen-service.yaml` - create a service for our app
-- `kubectl apply -f bluegreen-gateway.yaml` - create a service to read the upcoming version before it's really deployed
-- `kubectl apply -f bluegreen-preview-service.yaml` - create a Gateway to reach it on our laptop vis Istio
-- `kubectl apply -f bluegreen-preview-gateway.yaml` - create a Gateway to reach it on our laptop via Istio
+- `kubectl apply -f bluegreen-gateway.yaml` - create the main Gateway and HTTPRoute on port 80 via Istio
+- `kubectl apply -f bluegreen-preview-service.yaml` - create a separate Service for the upcoming version
+- `kubectl apply -f bluegreen-preview-gateway.yaml` - create the preview Gateway and HTTPRoute on port 81 via Istio
 - `kubectl apply -f bluegreen-rollout-manual.yaml` - do the initial deployment of the 'blue' version - this will happen automatically as there is nothing running yet
+- `kubectl argo rollouts status bluegreen-demo --timeout 180s` - wait for blue to become healthy before submitting the green change
 - `kubectl apply -f bluegreen-rollout-manual-green.yaml` - update the existing rollout to a new image tag - this will not happen automatically because it is a change and we are using a manual change promotion
 - `kubectl argo rollouts get rollout bluegreen-demo` - see the status of our rollout - and as we expect it is paused having spun up the new version on the preview service/gateway but not replaced it on the main service/gateway.
+
+The CLI output below is representative; names, timestamps and revision numbers will differ. The demo image is pulled through `mirror.gcr.io`. Istio adds a native sidecar: `kubectl get pods` shows `2/2` for these Pods, while the Argo Rollouts CLI shown here reports `ready:1/1` for the regular application container.
 
 ```
 jumiker@COMPUTER:~/kubernetes-training/argo-rollouts$ kubectl argo rollouts get rollout bluegreen-demo
@@ -1260,8 +1282,8 @@ Namespace:       default
 Status:          ॥ Paused
 Message:         BlueGreenPause
 Strategy:        BlueGreen
-Images:          argoproj/rollouts-demo:blue (stable, active)
-                 argoproj/rollouts-demo:green (preview)
+Images:          mirror.gcr.io/argoproj/rollouts-demo:blue (stable, active)
+                 mirror.gcr.io/argoproj/rollouts-demo:green (preview)
 Replicas:
   Desired:       1
   Current:       2
@@ -1269,20 +1291,20 @@ Replicas:
   Ready:         1
   Available:     1
 
-NAME                                        KIND        STATUS     AGE    INFO
-⟳ bluegreen-demo                            Rollout     ॥ Paused   4m34s
+NAME                                       KIND         STATUS        AGE    INFO
+⟳ bluegreen-demo                           Rollout      ॥ Paused      4m34s
 ├──# revision:2
-│  └──⧉ bluegreen-demo-fbc7b7f55            ReplicaSet  ✔ Healthy  3m17s  preview
-│     └──□ bluegreen-demo-fbc7b7f55-9tgbn   Pod         ✔ Running  3m17s  ready:2/2
+│  └──⧉ bluegreen-demo-fbc7b7f55           ReplicaSet   ✔ Healthy     3m17s  preview
+│     └──□ bluegreen-demo-fbc7b7f55-9tgbn  Pod          ✔ Running     3m17s  ready:1/1
 └──# revision:1
-   └──⧉ bluegreen-demo-7d6459646d           ReplicaSet  ✔ Healthy  4m34s  stable,active
-      └──□ bluegreen-demo-7d6459646d-dqvbc  Pod         ✔ Running  4m34s  ready:2/2
+   └──⧉ bluegreen-demo-7d6459646d          ReplicaSet   ✔ Healthy     4m34s  stable,active
+      └──□ bluegreen-demo-7d6459646d-dqvbc Pod          ✔ Running     4m34s  ready:1/1
 ```
 
 - We can reach it and do some manual testing/verification on the preview gateway of <http://localhost:81> - you note the boxes are green. If you go to the main version of the app on <http://localhost> you'll see they are blue.
 
 - To tell Argo Rollouts to proceed we run `kubectl argo rollouts promote bluegreen-demo`
-- You'll see the boxes go green at <http://localhost> (indicating we flipped the main gateway to the new version
+- You'll see the boxes go green at <http://localhost> (indicating we flipped the main gateway to the new version)
 - If you run `kubectl argo rollouts get rollout bluegreen-demo` again you'll see that it flipped and how long before the old version is scaled down to zero (which we set to 5 minutes)
 
 ```
@@ -1291,8 +1313,8 @@ Name:            bluegreen-demo
 Namespace:       default
 Status:          ✔ Healthy
 Strategy:        BlueGreen
-Images:          argoproj/rollouts-demo:blue
-                 argoproj/rollouts-demo:green (stable, active)
+Images:          mirror.gcr.io/argoproj/rollouts-demo:blue
+                 mirror.gcr.io/argoproj/rollouts-demo:green (stable, active)
 Replicas:
   Desired:       1
   Current:       2
@@ -1300,36 +1322,37 @@ Replicas:
   Ready:         1
   Available:     1
 
-NAME                                        KIND        STATUS     AGE  INFO
-⟳ bluegreen-demo                            Rollout     ✔ Healthy  11m
+NAME                                       KIND         STATUS        AGE  INFO
+⟳ bluegreen-demo                           Rollout      ✔ Healthy     11m
 ├──# revision:2
-│  └──⧉ bluegreen-demo-fbc7b7f55            ReplicaSet  ✔ Healthy  10m  stable,active
-│     └──□ bluegreen-demo-fbc7b7f55-9tgbn   Pod         ✔ Running  10m  ready:2/2
+│  └──⧉ bluegreen-demo-fbc7b7f55           ReplicaSet   ✔ Healthy     10m  stable,active
+│     └──□ bluegreen-demo-fbc7b7f55-9tgbn  Pod          ✔ Running     10m  ready:1/1
 └──# revision:1
-   └──⧉ bluegreen-demo-7d6459646d           ReplicaSet  ✔ Healthy  11m  delay:4m5s
-      └──□ bluegreen-demo-7d6459646d-dqvbc  Pod         ✔ Running  11m  ready:2/2
+   └──⧉ bluegreen-demo-7d6459646d          ReplicaSet   ✔ Healthy     11m  delay:4m5s
+      └──□ bluegreen-demo-7d6459646d-dqvbc Pod          ✔ Running     11m  ready:1/1
 ```
 
-- If we change our mind and want to roll it back we can run `kubectl argo rollouts undo bluegreen-demo` and it'll make a new revision 3 putting it back to the blue tag and flip the main gateway to that
+- If we change our mind and want to roll it back we can run `kubectl argo rollouts undo bluegreen-demo` and it'll make a new revision putting it back to the blue tag and flip the main gateway to that. Do this before the automated example below to start from blue.
 
 What about a fully automated flow? In this example we are:
 
 - Spinning up the new version on the preview gateway
 - Testing it every 30s x 3 attempts to see if there was a less than 5% error rate in the requests that flowed through the gateway (based on the Prometheus metrics)
-- Then, if it passes that, we flip the preview to the main gateway (stopping if there was)
+- Then, if it passes, we promote the preview version to the main gateway (stopping if it failed)
 - And test it again every 30s x 3 attempts to see if there is still a less than 5% error rate in the requests after we flipped it
 - And if there was a spike in the error rates we'll automatically roll it back to the old version (which we kept running)
 - Five minutes after this all finishes one way or the other the inactive version will be scaled down
 
 To see it in action:
 
-- Run `kubectl apply -f success-rate-analysis.yaml` to define the prometheus query to do to work out if we are successful (less than 5% error rate)
-- Run `kubectl apply -f bluegreen-rollout-automatic.yaml` to roll back to blue and with this new automation
+- Run `kubectl apply -f success-rate-analysis.yaml` to define the Prometheus query for the success rate (less than 5% error rate)
+- Run `kubectl apply -f bluegreen-rollout-automatic.yaml` to configure the blue rollout with automatic promotion and the two analyses. If you are still on blue, this alone does not start a new rollout.
+- Run `kubectl apply -f bluegreen-rollout-automatic-green.yaml` to start the green rollout with that automation.
 - Open <http://localhost:81> - as you'll need to generate some traffic there for it to work out the less than 5% error rate
   - Note that there is a slider there where you can increase it if you want to see this fail instead
 - You can run `kubectl argo rollouts dashboard` and then go to <http://localhost:3100> in another window/tab to see a more interactive UI for Argo Rollouts and its progress
-- Open <http://localhost> and you'll see it flip to blue after 90 seconds (it has passed 3 times) if you left the slider below 5%
-  - If you want to see it fail back at this point you can move the slider to fail the post deployment checks
+- Open <http://localhost> and you'll see it flip to green after the three pre-promotion checks pass (roughly 90 seconds plus scrape time) if you left the slider below 5% and generated traffic
+  - Keep traffic going to both ports during the post-promotion checks; moving the slider on the active service to 5% or higher can fail them and roll back to blue. The analysis condition is a success rate of at least 95%.
 - If you let both pass you'll see the rollout was successful and it will scale down the old version after 5 minutes
   - During this period you could roll it back instantly with a `kubectl argo rollouts undo bluegreen-demo` as the old version is still running
 
@@ -1387,7 +1410,7 @@ kubectl run nsenter-pod --restart=Never -it --rm --image overriden --overrides '
 ```
 
 - `./interactive-shell-node-via-pod.sh`
-- `whomami` - I'm root - on the Node (not in my Pod)
+- `whoami` - I'm root - on the Node (not in my Pod)
 - `ps aux` - I can see all the processes from all the Pods - and could kill them etc. as well
 - `exit`
 
@@ -1432,6 +1455,20 @@ Error from server (Forbidden): pods "nsenter-pod" is forbidden: violates PodSecu
 ```
 
 - Let's re-remove that for now with `kubectl label namespace default pod-security.kubernetes.io/enforce-`
+
+## Testing updates to this repo
+
+Run `python3 tools/verify-training.py` from the repository root for fast checks that don't need a cluster: shell syntax, Kubernetes YAML parsing, Kustomize rendering, and consistency of the Helm pins in the scripts, Argo CD manifest, and this README. Add `--charts` to check that the pinned Helm charts exist and render (the repositories must already be configured) or `--images` to check that the manifest images support both Linux AMD64 and ARM64. The latter requires Docker and registry access. The static checks use Python 3's standard library, `kubectl` and, for `--charts`, Helm.
+
+Use a **disposable** Docker Desktop cluster with the `docker-desktop` context and the Kubeadm cluster type for live tests. The harness refuses any other context and runs from the repository root; it can change Kubernetes control-plane configuration, install cluster-wide components, and use localhost ports. Start from a fresh cluster, and don't run it alongside other work on that cluster:
+
+```bash
+python3 tools/verify-training.py all
+```
+
+To rerun just a section after fixing it, use `workloads`, `monitoring`, `hpa`, `limits`, `keda`, `rbac`, `ingress`, `istio`, `kustomize`, `gatekeeper`, `argocd`, `rollouts`, or `security` instead of `all`. The live phases are not independently isolated: run them in that order on a fresh cluster for the first run, and rerun a phase only after its prerequisites are present. The `all` command continues after failures and reports which phases failed. A phase can change the cluster before it fails; reset Docker Desktop before starting another complete run. The live tests don't replace visual checks of Kiali and Grafana, or interactive `k9s`/shell exercises.
+
+For future updates, the included GitHub Actions workflow runs static checks, Helm chart rendering, and image-platform checks on each pull request (the latter requires registry access). Run `all` on a disposable cluster before merging. Record the Docker Desktop/Kubernetes version alongside the result; when practical, run once on AMD64 and once on ARM64. Run the live suite on a runner that can provide Docker Desktop and the required localhost ports; if you use a headless Linux runner instead, give it a Kubernetes cluster with a compatible LoadBalancer implementation and adapt the Docker Desktop-specific steps first.
 
 ## Other topics that we didn't cover because Docker Desktop's K8s is not suitable for exploring them
 

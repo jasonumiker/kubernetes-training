@@ -1,4 +1,4 @@
-FROM python:3.13.13-trixie
+FROM python:3.15.3-trixie
 
 RUN useradd --user-group --system --no-log-init --create-home python
 USER python
@@ -10,6 +10,9 @@ RUN pip install --user -r requirements.txt
 ENV PATH="/home/python/.local/bin:${PATH}"
 
 COPY --chown=python:python . .
+
+ARG APP_VERSION=1
+RUN printf '{"version": "%s"}\n' "$APP_VERSION" > version.json
 
 EXPOSE 8080
 

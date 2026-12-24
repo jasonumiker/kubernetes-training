@@ -1,3 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
 helm repo add kedacore https://kedacore.github.io/charts
 helm repo update
-helm install keda kedacore/keda --namespace keda --create-namespace --version 2.19.0
+helm upgrade --install keda kedacore/keda --namespace keda --create-namespace --version 2.21.2

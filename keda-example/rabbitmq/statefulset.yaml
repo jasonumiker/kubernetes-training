@@ -58,7 +58,7 @@ spec:
         runAsGroup: 999
       containers:
       - name: rabbitmq
-        image: rabbitmq:4.2.5-management
+        image: rabbitmq:4.4.2-management
         volumeMounts:
         # mounting rabbitmq.conf, enabled_plugins, and definitions.json
         - name: rabbitmq-config
